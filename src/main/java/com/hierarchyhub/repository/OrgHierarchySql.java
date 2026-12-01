@@ -186,4 +186,20 @@ final class OrgHierarchySql {
             "  FROM " + TABLE_NAME + " o JOIN sub s ON o.parent_id = s.id " +
             "  WHERE s.depth < :maxDepth " +
             ") SELECT " + SELECT_COLUMNS + " FROM sub";
+
+    /**
+     * Count of {@code :id}'s descendants at each depth (1 = direct children), bounded by {@code :maxDepth} hops -
+     * one row per level that actually has at least one descendant (an empty level is omitted, never returned as a
+     * zero row). Same depth convention as {@link #DESCENDANTS_FIRST_PAGE}/{@link #MAX_DESCENDANT_DEPTH} (starts
+     * from {@code :id}'s children, not {@code :id} itself) - deliberately NOT the same convention as
+     * {@link #COUNT_DESCENDANTS} (which starts at {@code :id} itself and subtracts 1), so this query's own
+     * level-1 count always equals {@code child_count} when every direct child is itself non-idle.
+     */
+    static final String COUNT_DESCENDANTS_BY_LEVEL =
+            "WITH RECURSIVE sub(id, depth) AS ( " +
+                    "  SELECT id, 1 FROM " + TABLE_NAME + " WHERE parent_id = :id " +
+                    "  UNION ALL " +
+                    "  SELECT o.id, s.depth + 1 FROM " + TABLE_NAME + " o JOIN sub s ON o.parent_id = s.id " +
+                    "  WHERE s.depth < :maxDepth " +
+                    ") SELECT depth, count(*) AS " + Constants.ORG_COUNT + " FROM sub GROUP BY depth ORDER BY depth";
 }

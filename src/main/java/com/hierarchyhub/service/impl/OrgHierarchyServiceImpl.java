@@ -16,6 +16,10 @@ import com.hierarchyhub.dto.OrgHierarchySearchRequest;
 import com.hierarchyhub.dto.OrgLinkErrorDetail;
 import com.hierarchyhub.dto.MoveOrgRequestBody;
 import com.hierarchyhub.dto.MoveOrgResponse;
+import com.hierarchyhub.dto.OrgCountByLevel;
+import com.hierarchyhub.dto.OrgHierarchyInfoRequest;
+import com.hierarchyhub.dto.OrgHierarchyInfoResponse;
+import com.hierarchyhub.dto.OrgLevelRef;
 import com.hierarchyhub.dto.OrgTreeNode;
 import com.hierarchyhub.dto.ReadChildrenRequestBody;
 import com.hierarchyhub.dto.ReadChildrenResponse;
@@ -54,6 +58,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.CollectionUtils;
+import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -471,6 +476,94 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
                 levelRequired ? orgHierarchyLevelService.maxLevelIn(tree) : null,
                 levelRequired ? Constants.MAX_ALLOWED_LEVEL : null);
         return versionedResponse(Constants.API_HIERARCHY, result);
+    }
+
+    @Override
+    @Transactional(value = OrgHierarchyTransactionConfig.ORG_HIERARCHY_TX_MANAGER, readOnly = true)
+    public ApiResponse readOrgHierarchyInfo(ApiRequest<OrgHierarchyInfoRequest> request, String accessToken) {
+
+        if (!StringUtils.isEmpty(accessToken)) {
+            authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        }
+        OrgHierarchyInfoRequest body = request.getRequest();
+        String parentOrgId = body.getParentOrgId();
+        // childOrgId is optional - a caller that only wants parentOrgId's own counts doesn't need to name one
+        String childOrgId = AppUtil.isBlank(body.getChildOrgId()) ? null : body.getChildOrgId();
+
+        if (childOrgId != null && parentOrgId.equals(childOrgId)) {
+            throw new ServiceException(ErrorCode.INVALID_REQUEST, "parentOrgId and childOrgId must not be the same");
+        }
+
+        List<String> idsToResolve = childOrgId == null ? List.of(parentOrgId) : List.of(parentOrgId, childOrgId);
+        Map<String, OrgHierarchyDto> existing = orgHierarchyRepository.findExisting(idsToResolve);
+        OrgHierarchyDto parentNode = existing.get(parentOrgId);
+        if (parentNode == null) {
+            throw notFound(parentOrgId);
+        }
+        OrgHierarchyDto childNode = null;
+        if (childOrgId != null) {
+            childNode = existing.get(childOrgId);
+            if (childNode == null) {
+                throw notFound(childOrgId);
+            }
+        }
+
+        OrgHierarchyDto targetNode = childNode != null ? childNode : parentNode;
+        String targetOrgId = targetNode.id();
+
+        boolean includeAllChildren = body.isIncludeAllChildren();
+        // reused below for orgLevel/orgCountByLevel too, when they also target childOrgId - avoids a second chainUp
+        List<String> targetAncestorChain = null;
+        Boolean isChildOrg = null;
+        if (childNode != null) {
+            if (includeAllChildren) {
+                targetAncestorChain = orgHierarchyRepository.chainUp(childOrgId);
+                isChildOrg = targetAncestorChain.contains(parentOrgId);
+            } else {
+                isChildOrg = parentOrgId.equals(childNode.parentId());
+            }
+        }
+
+        List<String> ancestorChain = targetAncestorChain != null
+                ? targetAncestorChain : orgHierarchyRepository.chainUp(targetOrgId);
+        int targetLevel = Math.max(Constants.ROOT_LEVEL_ZERO, ancestorChain.size() - 1);
+        Map<Integer, HierarchyLevelRecord> levels = orgHierarchyLevelService.levelMapFor(rootOrgIdOf(ancestorChain));
+        String orgLevel = orgHierarchyLevelService.levelNameOf(levels, targetLevel, targetNode.idle());
+
+        List<OrgCountByLevel> orgCountByLevel = body.isIncludeOrgCountByLevel()
+                ? orgHierarchyRepository.countDescendantsByLevel(targetOrgId).stream()
+                        .map(row -> new OrgCountByLevel(
+                                orgHierarchyLevelService.levelNameOf(levels, targetLevel + row.depth(), false),
+                                row.count()))
+                        .toList()
+                : null;
+
+        // orgCount: when both flags are set, derive the total from orgCountByLevel's own rows instead of running
+        // a second, near-identical recursive scan of the same subtree
+        Integer orgCount;
+        if (!includeAllChildren) {
+            orgCount = targetNode.childCount();
+        } else if (orgCountByLevel != null) {
+            orgCount = orgCountByLevel.stream().mapToInt(OrgCountByLevel::getOrgCount).sum();
+        } else {
+            orgCount = orgHierarchyRepository.countDescendants(targetOrgId);
+        }
+
+        // the name of whichever org is "in question" - childOrgId when one is given, else parentOrgId
+        String orgName = targetNode.name();
+
+        OrgLevelRef mappedUnderOrg = null;
+        if (body.isIncludeMappedUnderOrg()) {
+            String immediateParentId = targetNode.parentId();
+            mappedUnderOrg = immediateParentId == null ? null
+                    : orgHierarchyRepository.findById(immediateParentId)
+                            .map(p -> new OrgLevelRef(p.id(), p.name(),
+                                    orgHierarchyLevelService.levelNameOf(levels, targetLevel - 1, p.idle())))
+                            .orElse(null);
+        }
+
+        return versionedResponse(Constants.API_ADMIN_ORG_HIERARCHY_INFO,
+                new OrgHierarchyInfoResponse(isChildOrg, orgCount, orgCountByLevel, orgLevel, orgName, mappedUnderOrg));
     }
 
     @Override

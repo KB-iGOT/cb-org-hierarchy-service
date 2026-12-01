@@ -262,6 +262,9 @@ public class Constants {
     public static final String RESULT_SHEET_ERROR_COLUMN = "Error";
     public static final String SYSTEM_ERROR_PREFIX = "System error: ";
     public static final String RESULT_FILE_NAME_PREFIX = "result_";
+    public static final String API_ADMIN_ORG_HIERARCHY_INFO = "api.org.hierarchy.admin.info";
+    public static final String ORG_COUNT = "org_count";
+    public static final String MAX_DEPTH = "maxDepth";
 
     private Constants() {
         throw new IllegalStateException("Utility class");

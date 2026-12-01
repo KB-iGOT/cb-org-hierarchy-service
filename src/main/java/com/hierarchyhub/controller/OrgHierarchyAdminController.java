@@ -2,9 +2,12 @@ package com.hierarchyhub.controller;
 
 import com.hierarchyhub.dto.ApiRequest;
 import com.hierarchyhub.dto.Constants;
+import com.hierarchyhub.dto.OrgHierarchyInfoRequest;
 import com.hierarchyhub.dto.SyncParentPathRequestBody;
 import com.hierarchyhub.model.ApiResponse;
+import com.hierarchyhub.service.OrgHierarchyService;
 import com.hierarchyhub.service.OrgUpdateService;
+import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -18,9 +21,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrgHierarchyAdminController {
 
     private final OrgUpdateService orgUpdateService;
+    private final OrgHierarchyService orgHierarchyService;
 
-    public OrgHierarchyAdminController(OrgUpdateService orgUpdateService) {
+    public OrgHierarchyAdminController(OrgUpdateService orgUpdateService, OrgHierarchyService orgHierarchyService) {
         this.orgUpdateService = orgUpdateService;
+        this.orgHierarchyService = orgHierarchyService;
     }
 
     /** Targeted single-org repair (or a manual re-trigger of what the Kafka consumer already does automatically). */
@@ -39,4 +44,12 @@ public class OrgHierarchyAdminController {
         ApiResponse response = orgUpdateService.syncSubtreeParentPaths(rootOrgId, request, accessToken);
         return new ResponseEntity<>(response, response.getResponseCode());
     }
+
+    @PostMapping("/hierarchy-info")
+    public ResponseEntity<ApiResponse> readOrgHierarchyInfo(@Valid @RequestBody ApiRequest<OrgHierarchyInfoRequest> request,
+            @RequestHeader(value = Constants.AUTH_TOKEN_HEADER, required = false) String accessToken) {
+        ApiResponse response = orgHierarchyService.readOrgHierarchyInfo(request, accessToken);
+        return new ResponseEntity<>(response, response.getResponseCode());
+    }
+
 }

@@ -4,6 +4,7 @@ import com.hierarchyhub.dto.ApiRequest;
 import com.hierarchyhub.dto.BatchLinkExecutionResult;
 import com.hierarchyhub.dto.LinkOrgRequestBody;
 import com.hierarchyhub.dto.MoveOrgRequestBody;
+import com.hierarchyhub.dto.OrgHierarchyInfoRequest;
 import com.hierarchyhub.dto.OrgHierarchySearchRequest;
 import com.hierarchyhub.dto.ReadChildrenRequestBody;
 import com.hierarchyhub.dto.UnlinkOrgRequestBody;
@@ -35,4 +36,6 @@ public interface OrgHierarchyService {
 
     /** Paginated search of organisations belonging to a Ministry/State that are not yet linked into the hierarchy. */
     ApiResponse searchUnmappedOrganisations(ApiRequest<UnmappedOrgsRequest> request, String accessToken);
+
+    ApiResponse readOrgHierarchyInfo(ApiRequest<OrgHierarchyInfoRequest> request, String accessToken);
 }

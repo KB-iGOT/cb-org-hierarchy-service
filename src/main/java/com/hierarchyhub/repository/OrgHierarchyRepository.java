@@ -1,6 +1,7 @@
 package com.hierarchyhub.repository;
 
 import com.hierarchyhub.dto.Constants;
+import com.hierarchyhub.model.OrgDepthCount;
 import com.hierarchyhub.model.OrgHierarchyDto;
 import com.hierarchyhub.model.OrgHierarchyDtoWithDepth;
 import com.hierarchyhub.model.PageWithCount;
@@ -234,5 +235,12 @@ public class OrgHierarchyRepository {
                 rs.getString(Constants.PARENT_ID),
                 rs.getBoolean(Constants.IDLE),
                 rs.getInt(Constants.CHILD_COUNT));
+    }
+
+    /** One row per depth (1..maxDepth) that has at least one descendant of {@code id} - see {@link OrgHierarchySql#COUNT_DESCENDANTS_BY_LEVEL}. */
+    public List<OrgDepthCount> countDescendantsByLevel(String id) {
+        MapSqlParameterSource p = params(Constants.ID, id).addValue(Constants.MAX_DEPTH, maxDepth);
+        return jdbc.query(OrgHierarchySql.COUNT_DESCENDANTS_BY_LEVEL, p,
+                (rs, rowNum) -> new OrgDepthCount(rs.getInt(Constants.DEPTH), rs.getInt(Constants.ORG_COUNT)));
     }
 }
