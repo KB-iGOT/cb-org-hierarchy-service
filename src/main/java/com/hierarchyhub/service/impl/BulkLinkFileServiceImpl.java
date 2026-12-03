@@ -160,19 +160,19 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
         }
 
         String identifier = UUID.randomUUID().toString();
-        String fileName = file.getOriginalFilename();
-        String objectKey = cloudStorageService.newObjectKey(fileName);
-        cloudStorageService.upload(fileBytes, objectKey);
+        String originalFileName = file.getOriginalFilename();
+        String objectKey = cloudStorageService.newObjectKey(originalFileName);
+        String uploadUrl = cloudStorageService.upload(fileBytes, objectKey);
 
         String dateCreatedOn = TIMESTAMP.format(Instant.now());
-        bulkUploadCassandraRepository.insertInitiatedJob(rootOrgId, identifier, fileName, objectKey, userId);
+        bulkUploadCassandraRepository.insertInitiatedJob(rootOrgId, identifier, objectKey, uploadUrl, userId);
 
         kafkaProducer.pushWithKey(bulkUploadTopic,
-                new BulkLinkUploadEvent(rootOrgId, identifier, fileName, objectKey, userId), rootOrgId);
+                new BulkLinkUploadEvent(rootOrgId, identifier, originalFileName, objectKey, userId), rootOrgId);
         log.info("bulkLink initiated: identifier={}, fileName={}, rootOrgId={}, totalRows={}, parseRowFailures={}, duplicateChildRowsSkipped={}",
-                identifier, fileName, rootOrgId, totalRows, parsedSheet.rowFailures().size(), parsedSheet.duplicateChildRows().size());
+                identifier, originalFileName, rootOrgId, totalRows, parsedSheet.rowFailures().size(), parsedSheet.duplicateChildRows().size());
 
-        BulkUploadJobResponse response = new BulkUploadJobResponse(identifier, fileName, userId, dateCreatedOn, rootOrgId, Constants.INITIATED);
+        BulkUploadJobResponse response = new BulkUploadJobResponse(identifier, objectKey, userId, dateCreatedOn, rootOrgId, Constants.INITIATED);
         return AppUtil.versionedResponse(Constants.API_BULK_LINK, response);
     }
 

@@ -24,12 +24,12 @@ public class BulkUploadCassandraRepository {
         this.cassandraOperation = cassandraOperation;
     }
 
-    public void insertInitiatedJob(String rootOrgId, String identifier, String fileName, String objectKey, String createdBy) {
+    public void insertInitiatedJob(String rootOrgId, String identifier, String fileName, String filePath, String createdBy) {
         Map<String, Object> record = new LinkedHashMap<>();
         record.put(Constants.ROOT_ORG_ID, rootOrgId);
         record.put(Constants.IDENTIFIER, identifier);
         record.put(Constants.FILE_NAME, fileName);
-        record.put(Constants.FILE_PATH, objectKey);
+        record.put(Constants.FILE_PATH, filePath);
         record.put(Constants.DATE_CREATED_ON, Instant.now());
         record.put(Constants.STATUS, Constants.INITIATED);
         record.put(Constants.CREATED_BY_CAMEL, createdBy);
@@ -78,15 +78,15 @@ public class BulkUploadCassandraRepository {
         updateRecord(rootOrgId, identifier, updateAttributes);
     }
 
-    /** Points the job's {@code filePath} at the generated result workbook's object key, alongside its final status/counts, in one write. */
     public void markTerminalWithResultFile(String rootOrgId, String identifier, String status, int totalRecords,
-                                            int successfulRecords, int failedRecords, String resultObjectKey) {
+                                            int successfulRecords, int failedRecords, String resultObjectKey, String resultUrl) {
         Map<String, Object> updateAttributes = new LinkedHashMap<>();
         updateAttributes.put(Constants.STATUS, status);
         updateAttributes.put(Constants.TOTAL_RECORDS, totalRecords);
         updateAttributes.put(Constants.SUCCESSFUL_RECORDS_COUNT, successfulRecords);
         updateAttributes.put(Constants.FAILED_RECORDS_COUNT, failedRecords);
-        updateAttributes.put(Constants.FILE_PATH, resultObjectKey);
+        updateAttributes.put(Constants.FILE_NAME, resultObjectKey);
+        updateAttributes.put(Constants.FILE_PATH, resultUrl);
         updateAttributes.put(Constants.DATE_UPDATED_ON, Instant.now());
 
         updateRecord(rootOrgId, identifier, updateAttributes);

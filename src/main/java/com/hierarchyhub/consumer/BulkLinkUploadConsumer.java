@@ -114,11 +114,11 @@ public class BulkLinkUploadConsumer {
         int totalRows = parsedSheet.rows().size() + parsedSheet.rowFailures().size() + parsedSheet.duplicateChildRows().size();
         byte[] resultBytes = ExcelUtils.annotateResultWorkbook(originalBytes, statusByRowNumber, errorByRowNumber);
         String resultObjectKey = cloudStorageService.newObjectKey(Constants.RESULT_FILE_NAME_PREFIX + event.getFileName());
-        cloudStorageService.upload(resultBytes, resultObjectKey);
+        String resultUrl = cloudStorageService.upload(resultBytes, resultObjectKey);
 
         String finalStatus = failedRows > 0 ? Constants.STATUS_FAILED : Constants.SUCCESSFUL;
         bulkUploadCassandraRepository.markTerminalWithResultFile(event.getRootOrgId(), event.getIdentifier(), finalStatus,
-                totalRows, succeededRows, failedRows, resultObjectKey);
+                totalRows, succeededRows, failedRows, resultObjectKey, resultUrl);
         log.info("bulkLink consumer: completed job: rootOrgId={}, identifier={}, totalRows={}, succeededRows={}, failedRows={}, status={}",
                 event.getRootOrgId(), event.getIdentifier(), totalRows, succeededRows, failedRows, finalStatus);
     }

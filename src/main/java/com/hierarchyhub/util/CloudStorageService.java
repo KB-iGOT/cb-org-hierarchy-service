@@ -38,16 +38,16 @@ public class CloudStorageService {
                 Option.apply(externalServiceProperties.getCloudStorageEndpoint()), Option.empty()));
     }
 
-    /** Uploads {@code content} under the bare {@code objectKey} and returns the stored object's URL. */
     public String upload(byte[] content, String objectKey) {
         Path tempFile = null;
         try {
             tempFile = Files.createTempFile(Constants.BULK_LINK_UPLOAD_TEMP_FILE_PREFIX, Constants.XLSX_FILE_EXTENSION);
             Files.write(tempFile, content);
+            String realKey = fullCloudKey(objectKey);
             String url = storageService.upload(externalServiceProperties.getBulkUploadContainerName(), tempFile.toAbsolutePath().toString(),
-                    fullCloudKey(objectKey), Option.apply(false), Option.apply(1), Option.apply(5), Option.empty());
+                    realKey, Option.apply(false), Option.apply(1), Option.apply(5), Option.empty());
             log.debug("bulkLink cloud storage upload succeeded: container={}, objectKey={}, url={}",
-                    externalServiceProperties.getBulkUploadContainerName(), objectKey, url);
+                    externalServiceProperties.getBulkUploadContainerName(), realKey, url);
             return url;
         } catch (Exception e) { // the Scala SDK's own exceptions (auth, network, ...) are not all IOException
             log.error("bulkLink cloud storage upload failed: objectKey={}, error={}", objectKey, e.getMessage(), e);
@@ -57,15 +57,15 @@ public class CloudStorageService {
         }
     }
 
-    /** Downloads the bare {@code objectKey} and returns its bytes. */
     public byte[] download(String objectKey) {
         Path tempDir = null;
         try {
             tempDir = Files.createTempDirectory(Constants.BULK_LINK_DOWNLOAD_TEMP_DIR_PREFIX);
+            String realKey = fullCloudKey(objectKey);
             log.debug("bulkLink cloud storage download starting: container={}, objectKey={}",
-                    externalServiceProperties.getBulkUploadContainerName(), objectKey);
+                    externalServiceProperties.getBulkUploadContainerName(), realKey);
 
-            storageService.download(externalServiceProperties.getBulkUploadContainerName(), fullCloudKey(objectKey),
+            storageService.download(externalServiceProperties.getBulkUploadContainerName(), realKey,
                     tempDir.toAbsolutePath() + "/", Option.apply(false));
             Path downloaded = tempDir.resolve(objectKey);
             return Files.readAllBytes(downloaded);
@@ -77,7 +77,6 @@ public class CloudStorageService {
         }
     }
 
-    /** A fresh, bare (prefix-free) file name, unique enough it can never collide with any other upload. */
     public String newObjectKey(String fileName) {
         return UUID.randomUUID() + "_" + fileName;
     }

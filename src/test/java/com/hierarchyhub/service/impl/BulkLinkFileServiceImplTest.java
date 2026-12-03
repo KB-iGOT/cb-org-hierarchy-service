@@ -38,6 +38,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -144,9 +145,11 @@ public class BulkLinkFileServiceImplTest {
 
         verify(authUtils).validateCallerAuthorizationAndFetchUserId("token");
         verify(cloudStorageService).upload(any(byte[].class), eq("key_sheet.xlsx"));
-        verify(bulkUploadCassandraRepository).insertInitiatedJob(eq("root-1"), anyString(), eq("sheet.xlsx"), eq("key_sheet.xlsx"), eq("user-1"));
+        // fileName stored/returned is the real object key (not the original name) - see insertInitiatedJob's javadoc;
+        // filePath is whatever the (unstubbed, so null here) cloud upload call returns.
+        verify(bulkUploadCassandraRepository).insertInitiatedJob(eq("root-1"), anyString(), eq("key_sheet.xlsx"), isNull(), eq("user-1"));
         verify(kafkaProducer, times(1)).pushWithKey(eq("bulk-link-topic"), any(), eq("root-1"));
-        assertEquals("sheet.xlsx", response.get("fileName"));
+        assertEquals("key_sheet.xlsx", response.get("fileName"));
         assertEquals("user-1", response.get("createdBy"));
         assertEquals("root-1", response.get("rootOrgId"));
         assertEquals(Constants.INITIATED, response.get("status"));

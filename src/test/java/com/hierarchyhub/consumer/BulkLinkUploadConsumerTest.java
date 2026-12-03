@@ -73,7 +73,7 @@ public class BulkLinkUploadConsumerTest {
         verify(bulkUploadCassandraRepository).markInProgress("root-1", "job-1");
         verify(cloudStorageService).upload(any(byte[].class), eq("key_" + Constants.RESULT_FILE_NAME_PREFIX + "sheet.xlsx"));
         verify(bulkUploadCassandraRepository).markTerminalWithResultFile(
-                eq("root-1"), eq("job-1"), eq(Constants.SUCCESSFUL), eq(2), eq(2), eq(0), anyString());
+                eq("root-1"), eq("job-1"), eq(Constants.SUCCESSFUL), eq(2), eq(2), eq(0), anyString(), any());
     }
 
     @Test
@@ -89,7 +89,7 @@ public class BulkLinkUploadConsumerTest {
 
         verify(orgHierarchyService, times(2)).linkChildrenUnderParentBatch(eq("P1"), any(), eq("user-1"));
         verify(bulkUploadCassandraRepository).markTerminalWithResultFile(
-                eq("root-1"), eq("job-1"), eq(Constants.SUCCESSFUL), eq(2), eq(2), eq(0), anyString());
+                eq("root-1"), eq("job-1"), eq(Constants.SUCCESSFUL), eq(2), eq(2), eq(0), anyString(), any());
     }
 
     @Test
@@ -102,7 +102,7 @@ public class BulkLinkUploadConsumerTest {
         consumer.onBulkLinkUploadEvent(toJson(event));
 
         verify(bulkUploadCassandraRepository).markTerminalWithResultFile(
-                eq("root-1"), eq("job-1"), eq(Constants.STATUS_FAILED), eq(2), eq(1), eq(1), anyString());
+                eq("root-1"), eq("job-1"), eq(Constants.STATUS_FAILED), eq(2), eq(1), eq(1), anyString(), any());
     }
 
     @Test
@@ -118,7 +118,7 @@ public class BulkLinkUploadConsumerTest {
         // totalRows=2 (one real row + one duplicate), succeededRows=1, failedRows=0 - the duplicate is "Skipped",
         // not a failure, so it never flips the job to FAILED
         verify(bulkUploadCassandraRepository).markTerminalWithResultFile(
-                eq("root-1"), eq("job-1"), eq(Constants.SUCCESSFUL), eq(2), eq(1), eq(0), anyString());
+                eq("root-1"), eq("job-1"), eq(Constants.SUCCESSFUL), eq(2), eq(1), eq(0), anyString(), any());
         verify(cloudStorageService).upload(resultBytesCaptor.capture(), anyString());
         assertEquals(Constants.ROW_STATUS_SKIPPED, statusCellOfSecondDataRow(resultBytesCaptor.getValue()));
     }
@@ -133,7 +133,7 @@ public class BulkLinkUploadConsumerTest {
         consumer.onBulkLinkUploadEvent(toJson(event));
 
         verify(bulkUploadCassandraRepository).markTerminalWithResultFile(
-                eq("root-1"), eq("job-1"), eq(Constants.STATUS_FAILED), eq(2), eq(0), eq(2), anyString());
+                eq("root-1"), eq("job-1"), eq(Constants.STATUS_FAILED), eq(2), eq(0), eq(2), anyString(), any());
     }
 
     @Test
@@ -144,7 +144,7 @@ public class BulkLinkUploadConsumerTest {
         consumer.onBulkLinkUploadEvent(toJson(event));
 
         verify(bulkUploadCassandraRepository).markTerminal("root-1", "job-1", Constants.STATUS_FAILED, 0, 0, 0);
-        verify(bulkUploadCassandraRepository, never()).markTerminalWithResultFile(anyString(), anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyString());
+        verify(bulkUploadCassandraRepository, never()).markTerminalWithResultFile(anyString(), anyString(), anyString(), anyInt(), anyInt(), anyInt(), anyString(), any());
     }
 
     @Test
