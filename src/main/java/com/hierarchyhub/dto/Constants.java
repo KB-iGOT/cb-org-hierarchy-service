@@ -265,6 +265,7 @@ public class Constants {
     public static final String API_ADMIN_ORG_HIERARCHY_INFO = "api.org.hierarchy.admin.info";
     public static final String ORG_COUNT = "org_count";
     public static final String MAX_DEPTH = "maxDepth";
+    public static final String MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX = "masterOrgHierarchyData:";
 
     private Constants() {
         throw new IllegalStateException("Utility class");

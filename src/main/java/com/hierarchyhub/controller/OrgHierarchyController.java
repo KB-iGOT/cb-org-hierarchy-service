@@ -71,7 +71,7 @@ public class OrgHierarchyController {
     public ResponseEntity<ApiResponse> getCompleteHierarchy(@PathVariable String orgId,
                                                             @ModelAttribute CompleteHierarchyRequestParams params,
                                                             @RequestHeader(Constants.AUTH_TOKEN_HEADER) String accessToken) {
-        ApiResponse response = orgHierarchyService.readOrgHierarchy(orgId, params.getDepth(), params.levelRequiredOrDefault(), accessToken);
+        ApiResponse response = orgHierarchyService.readOrgHierarchy(orgId, params, accessToken);
         return new ResponseEntity<>(response, response.getResponseCode());
     }
 

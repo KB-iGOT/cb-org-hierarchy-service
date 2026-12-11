@@ -61,6 +61,12 @@ public class OrgHierarchyRepository {
         return jdbc.queryForList(OrgHierarchySql.CHAIN_UP, p, String.class);
     }
 
+    /** The L0 root {@code id} belongs to - a single row, not the whole ancestor chain {@link #chainUp} returns. */
+    public String findRootOrgId(String id) {
+        MapSqlParameterSource p = params(Constants.ID, id).addValue(Constants.MAX_DEPTH, maxDepth);
+        return jdbc.queryForObject(OrgHierarchySql.FIND_ROOT_ID, p, String.class);
+    }
+
     public boolean hasChildren(String id) {
         Boolean has = jdbc.queryForObject(OrgHierarchySql.HAS_CHILDREN, params("id", id), Boolean.class);
         return Boolean.TRUE.equals(has);

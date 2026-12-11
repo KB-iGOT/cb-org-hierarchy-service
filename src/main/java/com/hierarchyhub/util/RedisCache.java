@@ -2,6 +2,8 @@ package com.hierarchyhub.util;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.data.redis.connection.RedisConnection;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
 import org.springframework.data.redis.connection.RedisStringCommands.SetOption;
@@ -15,6 +17,8 @@ import java.util.concurrent.TimeUnit;
 
 @Component
 public class RedisCache {
+
+    private static final Logger log = LoggerFactory.getLogger(RedisCache.class);
 
     private final RedisConnectionFactory connectionFactory;
     private final ObjectMapper objectMapper;
@@ -67,7 +71,8 @@ public class RedisCache {
         try (RedisConnection connection = connectionFactory.getConnection()) {
             connection.del(bytes(key));
         } catch (Exception e) {
-            // a cache eviction failing should never fail the write it's cleaning up after
+            // a cache eviction failing should never fail the write it's cleaning up after - log and move on
+            log.warn("Failed to evict cache key={}: {}", key, e.getMessage());
         }
     }
 

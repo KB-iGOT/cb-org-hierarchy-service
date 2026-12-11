@@ -1,8 +1,11 @@
 package com.hierarchyhub.service.impl;
 
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.hierarchyhub.dto.BulkLinkUploadEvent;
 import com.hierarchyhub.dto.BulkUploadJobResponse;
 import com.hierarchyhub.dto.Constants;
+import com.hierarchyhub.dto.HierarchyResponse;
+import com.hierarchyhub.dto.OrgTreeNode;
 import com.hierarchyhub.exception.ErrorCode;
 import com.hierarchyhub.exception.ServiceException;
 import com.hierarchyhub.model.ApiResponse;
@@ -20,6 +23,7 @@ import com.hierarchyhub.util.AppUtil;
 import com.hierarchyhub.util.AuthUtils;
 import com.hierarchyhub.util.ExcelUtils;
 import com.hierarchyhub.util.CloudStorageService;
+import com.hierarchyhub.util.RedisCache;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -57,6 +61,7 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
     private final OrgHierarchyRepository orgHierarchyRepository;
     private final OrgHierarchyService orgHierarchyService;
     private final OrgHierarchyLevelService orgHierarchyLevelService;
+    private final RedisCache redisCache;
 
     @Value("${org-hierarchy.bulk.max-rows}")
     private int maxRows;
@@ -67,7 +72,7 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
     public BulkLinkFileServiceImpl(AuthUtils authUtils, CloudStorageService cloudStorageService,
                                     BulkUploadCassandraRepository bulkUploadCassandraRepository, KafkaProducer kafkaProducer,
                                     OrgHierarchyRepository orgHierarchyRepository, OrgHierarchyService orgHierarchyService,
-                                    OrgHierarchyLevelService orgHierarchyLevelService) {
+                                    OrgHierarchyLevelService orgHierarchyLevelService, RedisCache redisCache) {
         this.authUtils = authUtils;
         this.cloudStorageService = cloudStorageService;
         this.bulkUploadCassandraRepository = bulkUploadCassandraRepository;
@@ -75,6 +80,7 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
         this.orgHierarchyRepository = orgHierarchyRepository;
         this.orgHierarchyService = orgHierarchyService;
         this.orgHierarchyLevelService = orgHierarchyLevelService;
+        this.redisCache = redisCache;
     }
 
     @Override
@@ -88,6 +94,34 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
     @Override
     public ResponseEntity<ByteArrayResource> exportFileResponse(String rootOrgId, String accessToken) {
         authUtils.validateCallerAuthenticationAndFetchUserId(accessToken);
+        HierarchyResponse cachedHierarchy = redisCache.get(Constants.MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX + rootOrgId,
+                new TypeReference<HierarchyResponse>() {
+                });
+        List<List<String>> leafPathCells = cachedHierarchy != null
+                ? exportLeafPathCellsFromCachedTree(cachedHierarchy.getOrg(), List.of())
+                : exportLeafPathCellsFromDatabase(rootOrgId);
+
+        List<String> levelHeaderNames = levelHeaderNames(rootOrgId);
+        byte[] workbook = ExcelUtils.buildExportWorkbook(levelHeaderNames, leafPathCells);
+        return fileResponse(workbook, Constants.BULK_LINK_EXPORT_FILE_NAME_PREFIX + rootOrgId + Constants.XLSX_FILE_EXTENSION);
+    }
+
+    private List<List<String>> exportLeafPathCellsFromCachedTree(OrgTreeNode node, List<String> ancestorPathCells) {
+        List<OrgTreeNode> children = node.getAssociations();
+        if (node.getChildCount() == 0 || children == null || children.isEmpty()) {
+            return List.of(ancestorPathCells);
+        }
+        List<List<String>> leafPathCells = new ArrayList<>();
+        for (OrgTreeNode child : children) {
+            List<String> pathCellsWithChild = new ArrayList<>(ancestorPathCells);
+            pathCellsWithChild.add(namedCell(child.getName(), child.getId()));
+            leafPathCells.addAll(exportLeafPathCellsFromCachedTree(child, pathCellsWithChild));
+        }
+        return leafPathCells;
+    }
+
+    /** Today's original behavior, unchanged - used whenever the shared cache is cold. */
+    private List<List<String>> exportLeafPathCellsFromDatabase(String rootOrgId) {
         List<OrgHierarchyDto> subtree = orgHierarchyRepository.findSubtree(rootOrgId);
         if (subtree.isEmpty()) {
             throw new ServiceException(ErrorCode.ORG_NOT_FOUND, "Org not found in hierarchy: " + rootOrgId);
@@ -114,10 +148,7 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
             }
             leafPathCells.add(cells);
         });
-
-        List<String> levelHeaderNames = levelHeaderNames(rootOrgId);
-        byte[] workbook = ExcelUtils.buildExportWorkbook(levelHeaderNames, leafPathCells);
-        return fileResponse(workbook, Constants.BULK_LINK_EXPORT_FILE_NAME_PREFIX + rootOrgId + Constants.XLSX_FILE_EXTENSION);
+        return leafPathCells;
     }
 
     private static ResponseEntity<ByteArrayResource> fileResponse(byte[] content, String fileName) {

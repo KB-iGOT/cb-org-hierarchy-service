@@ -57,6 +57,15 @@ final class OrgHierarchySql {
             "  WHERE c.depth < :maxDepth " +
             ") SELECT id FROM chain";
 
+    /** Just the L0 root {@code id} belongs to - same walk as {@link #CHAIN_UP}, but returning only the last row instead of the whole chain. */
+    static final String FIND_ROOT_ID =
+            "WITH RECURSIVE chain(id, parent_id, depth) AS ( " +
+            "  SELECT id, parent_id, 1 FROM " + TABLE_NAME + " WHERE id = :id " +
+            "  UNION ALL " +
+            "  SELECT o.id, o.parent_id, c.depth + 1 FROM " + TABLE_NAME + " o JOIN chain c ON o.id = c.parent_id " +
+            "  WHERE c.depth < :maxDepth " +
+            ") SELECT id FROM chain ORDER BY depth DESC LIMIT 1";
+
     /**
      * Every descendant of {@code :orgId} down to {@code :depthLimit} hops (1 = direct children only - the same
      * result {@code /read} always returned before search/depth were added), optionally narrowed to rows whose id

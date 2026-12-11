@@ -18,4 +18,9 @@ public class CompleteHierarchyRequestParams {
     public boolean levelRequiredOrDefault() {
         return levelRequired == null || levelRequired;
     }
+
+    /** {@code true} when this call asked for the whole tree, with nothing narrowing how deep it goes. */
+    public boolean hasNoDepthFilter() {
+        return depth == null;
+    }
 }

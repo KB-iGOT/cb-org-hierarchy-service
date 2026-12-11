@@ -1,6 +1,8 @@
 package com.hierarchyhub.service.impl;
 
 import com.hierarchyhub.dto.Constants;
+import com.hierarchyhub.dto.HierarchyResponse;
+import com.hierarchyhub.dto.OrgTreeNode;
 import com.hierarchyhub.exception.ServiceException;
 import com.hierarchyhub.model.ApiResponse;
 import com.hierarchyhub.model.HierarchyLevelRecord;
@@ -13,6 +15,7 @@ import com.hierarchyhub.service.OrgHierarchyLevelService;
 import com.hierarchyhub.service.OrgHierarchyService;
 import com.hierarchyhub.util.AuthUtils;
 import com.hierarchyhub.util.CloudStorageService;
+import com.hierarchyhub.util.RedisCache;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -55,8 +58,9 @@ public class BulkLinkFileServiceImplTest {
     private final OrgHierarchyRepository orgHierarchyRepository = mock(OrgHierarchyRepository.class);
     private final OrgHierarchyService orgHierarchyService = mock(OrgHierarchyService.class);
     private final OrgHierarchyLevelService orgHierarchyLevelService = mock(OrgHierarchyLevelService.class);
+    private final RedisCache redisCache = mock(RedisCache.class);
     private final BulkLinkFileServiceImpl service = new BulkLinkFileServiceImpl(authUtils, cloudStorageService,
-            bulkUploadCassandraRepository, kafkaProducer, orgHierarchyRepository, orgHierarchyService, orgHierarchyLevelService);
+            bulkUploadCassandraRepository, kafkaProducer, orgHierarchyRepository, orgHierarchyService, orgHierarchyLevelService, redisCache);
 
     @BeforeEach
     public void setUp() {
@@ -108,6 +112,24 @@ public class BulkLinkFileServiceImplTest {
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertTrue(response.getHeaders().getFirst(HttpHeaders.CONTENT_DISPOSITION).contains("root-1"));
         assertTrue(Objects.requireNonNull(response.getBody()).contentLength() > 0);
+    }
+
+    @Test
+    public void exportFileResponseUsesTheCachedTreeAndNeverTouchesTheDatabaseOnACacheHit() {
+        OrgTreeNode leaf = new OrgTreeNode("C1", "Child One", false, 0, 2, "Department", null);
+        OrgTreeNode root = new OrgTreeNode("root-1", "Root Org", false, 1, 1, "Ministry", List.of(leaf));
+        HierarchyResponse cached = new HierarchyResponse(root, 2, null, null, null);
+        when(redisCache.<HierarchyResponse>get(eq(Constants.MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX + "root-1"), any()))
+                .thenReturn(cached);
+        when(orgHierarchyLevelService.levelMapFor("root-1")).thenReturn(
+                Map.of(1, new HierarchyLevelRecord(1, "Ministry", "desc")));
+
+        ResponseEntity<ByteArrayResource> response = service.exportFileResponse("root-1", "token");
+
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        assertTrue(Objects.requireNonNull(response.getBody()).contentLength() > 0);
+        verify(orgHierarchyRepository, never()).findSubtree(anyString());
+        verify(orgHierarchyRepository, never()).streamSubtreeWithPaths(anyString(), any());
     }
 
     @Test

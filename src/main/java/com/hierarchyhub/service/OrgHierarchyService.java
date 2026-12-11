@@ -2,6 +2,7 @@ package com.hierarchyhub.service;
 
 import com.hierarchyhub.dto.ApiRequest;
 import com.hierarchyhub.dto.BatchLinkExecutionResult;
+import com.hierarchyhub.dto.CompleteHierarchyRequestParams;
 import com.hierarchyhub.dto.LinkOrgRequestBody;
 import com.hierarchyhub.dto.MoveOrgRequestBody;
 import com.hierarchyhub.dto.OrgHierarchyInfoRequest;
@@ -27,7 +28,7 @@ public interface OrgHierarchyService {
 
     ApiResponse readOrgChildren(String orgId, ApiRequest<ReadChildrenRequestBody> request, String accessToken);
 
-    ApiResponse readOrgHierarchy(String orgId, Integer depth, boolean levelRequired, String accessToken);
+    ApiResponse readOrgHierarchy(String orgId, CompleteHierarchyRequestParams params, String accessToken);
 
     List<OrgDataRecord> getMasterData(String rootOrgId);
 

@@ -8,6 +8,7 @@ import com.hierarchyhub.dto.AssociationRef;
 import com.hierarchyhub.dto.BatchLinkExecutionResult;
 import com.hierarchyhub.dto.BatchOperationResponse;
 import com.hierarchyhub.dto.ChildOrgSummary;
+import com.hierarchyhub.dto.CompleteHierarchyRequestParams;
 import com.hierarchyhub.dto.HierarchyEvent;
 import com.hierarchyhub.dto.HierarchyResponse;
 import com.hierarchyhub.dto.LinkOrgRequestBody;
@@ -39,6 +40,7 @@ import com.hierarchyhub.model.PageWithCount;
 import com.hierarchyhub.model.PagedSearchResponse;
 import com.hierarchyhub.model.UnmappedOrgDto;
 import com.hierarchyhub.repository.OrgHierarchyRepository;
+import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.hierarchyhub.service.HierarchyEventPublisher;
 import com.hierarchyhub.service.OrgHierarchyLevelService;
@@ -93,6 +95,9 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
 
     @Value("${org-hierarchy.bulk.upload.master-data.cache-ttl-hours}")
     private long masterDataCacheTtlHours;
+
+    @Value("${org-hierarchy.complete.cache-ttl-hours}")
+    private long masterHierarchyCacheTtlHours;
 
     public OrgHierarchyServiceImpl(OrgHierarchyRepository orgHierarchyRepository, OrgHierarchyValidator orgHierarchyValidator,
                                     AuthUtils authUtils, CassandraUtils cassandraUtils, HierarchyEventPublisher hierarchyEventPublisher,
@@ -179,6 +184,10 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
             linkEventsToPublish.add(createLinkEvent(childId, parentOrgId, childName, userId));
         }
         publishAfterCommit(() -> hierarchyEventPublisher.publishBatchAsync(linkEventsToPublish));
+
+        if (!succeededChildOrganisationIds.isEmpty()) {
+            evictMasterHierarchyCache(parentOrgId);
+        }
 
         return new BatchLinkExecutionResult(succeededChildOrganisationIds, failureErrors);
     }
@@ -323,6 +332,7 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
         log.info("moveOrgInHierarchy publishing {} resync event(s) for orgId={} (1 for the moved org + {} descendant(s))",
                 moveEvents.size(), orgId, moveEvents.size() - 1);
         publishAfterCommit(() -> hierarchyEventPublisher.publishBatchAsync(moveEvents));
+        evictMasterHierarchyCache(orgId); // root is unchanged either way - Move always stays within the same ministry/state
 
         MoveOrgResponse moved = new MoveOrgResponse(orgId, oldParentId, newParentId, true, Constants.MSG_ORG_MOVED_IN_HIERARCHY);
         return versionedResponse(Constants.API_MOVE, moved);
@@ -344,11 +354,17 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
             throw new ServiceException(ErrorCode.NOT_LINKED, "Org " + orgId + " has no parent");
         }
         String parentIdBeforeLock = existingOrgHierarchyDto.parentId();
+        // resolved before detaching - once unlinked, orgId has no parent left to walk up from
+        String rootOrgIdBeforeUnlink = findRootOrgId(orgId);
 
         if (requireLeaf) {
             unlinkSingleLeafOrganisation(orgId, parentIdBeforeLock, userId);
         } else {
             unlinkEntireSubtreeBranch(orgId, parentIdBeforeLock, userId);
+        }
+
+        if (rootOrgIdBeforeUnlink != null) {
+            publishAfterCommit(() -> redisCache.delete(masterHierarchyCacheKey(rootOrgIdBeforeUnlink)));
         }
 
         return versionedResponse(Constants.API_UNLINK, new BatchOperationResponse(Constants.MSG_ORG_REMOVED_FROM_HIERARCHY));
@@ -439,7 +455,8 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
         Integer maxDescendantDepth = levelRequired ? orgHierarchyRepository.maxDescendantDepth(orgId) : null;
         Integer maxCreatedLevel = maxDescendantDepth != null ? rootLevel + maxDescendantDepth : rootLevel;
         ReadChildrenResponse result = new ReadChildrenResponse(root.id(), root.name(), root.idle(), root.childCount(),
-                rootLevel, orgHierarchyLevelService.levelNameOf(levels, rootLevel, root.idle()), summaries,
+                orgHierarchyRepository.countDescendants(orgId), rootLevel,
+                orgHierarchyLevelService.levelNameOf(levels, rootLevel, root.idle()), summaries,
                 // the blueprint starts at the queried org's own level - e.g. a level-2 org reports L2..L10, never L1
                 levelRequired ? orgHierarchyLevelService.levelsBlueprint(levels, rootLevel) : null,
                 levelRequired ? maxCreatedLevel : null,
@@ -450,8 +467,18 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
 
     @Override
     @Transactional(value = OrgHierarchyTransactionConfig.ORG_HIERARCHY_TX_MANAGER, readOnly = true)
-    public ApiResponse readOrgHierarchy(String orgId, Integer depth, boolean levelRequired, String accessToken) {
+    public ApiResponse readOrgHierarchy(String orgId, CompleteHierarchyRequestParams params, String accessToken) {
         authUtils.validateCallerAuthenticationAndFetchUserId(accessToken);
+
+        boolean levelRequired = params.levelRequiredOrDefault();
+        if (params.hasNoDepthFilter()) {
+            HierarchyResponse cached = redisCache.get(masterHierarchyCacheKey(orgId), new TypeReference<HierarchyResponse>() {
+            });
+            if (cached != null) {
+                return versionedResponse(Constants.API_HIERARCHY, levelRequired ? cached : withoutLevelBlueprint(cached));
+            }
+        }
+
         orgHierarchyValidator.requireExisting(orgHierarchyRepository.findById(orgId).isPresent(), "Org " + orgId + " is not in the hierarchy");
 
         List<OrgHierarchyDto> rows = orgHierarchyRepository.findSubtree(orgId); // already bounded by org-hierarchy.max-depth
@@ -467,15 +494,42 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
         int rootLevel = Math.max(Constants.ROOT_LEVEL_ZERO, ancestorChain.size() - 1);
         Map<Integer, HierarchyLevelRecord> levels = orgHierarchyLevelService.levelMapFor(rootOrgIdOf(ancestorChain));
 
-        OrgTreeNode tree = buildTree(byId.get(orgId), childrenByParent, depth, 1, rootLevel, levels);
-        // levelRequired defaults to true for /complete, unlike /read's default-false - see read-and-complete-hierarchy-spec.md section 6.1,
-        // resolved by CompleteHierarchyRequestParams#levelRequiredOrDefault before reaching this service method
+        OrgTreeNode tree = buildTree(byId.get(orgId), childrenByParent, params.getDepth(), 1, rootLevel, levels);
+        boolean includeLevels = levelRequired || params.hasNoDepthFilter();
         HierarchyResponse result = new HierarchyResponse(tree, countNodes(tree),
                 // the blueprint starts at the queried org's own level - e.g. a level-2 org reports L2..L10, never L1
-                levelRequired ? orgHierarchyLevelService.levelsBlueprint(levels, rootLevel) : null,
-                levelRequired ? orgHierarchyLevelService.maxLevelIn(tree) : null,
-                levelRequired ? Constants.MAX_ALLOWED_LEVEL : null);
-        return versionedResponse(Constants.API_HIERARCHY, result);
+                includeLevels ? orgHierarchyLevelService.levelsBlueprint(levels, rootLevel) : null,
+                includeLevels ? orgHierarchyLevelService.maxLevelIn(tree) : null,
+                includeLevels ? Constants.MAX_ALLOWED_LEVEL : null);
+
+        if (params.hasNoDepthFilter()) {
+            redisCache.setWithTtl(masterHierarchyCacheKey(orgId), result, masterHierarchyCacheTtlHours, TimeUnit.HOURS);
+        }
+        return versionedResponse(Constants.API_HIERARCHY, levelRequired ? result : withoutLevelBlueprint(result));
+    }
+
+    private static HierarchyResponse withoutLevelBlueprint(HierarchyResponse cached) {
+        return new HierarchyResponse(cached.getOrg(), cached.getCount(), null, null, null);
+    }
+
+    private static String masterHierarchyCacheKey(String orgId) {
+        return Constants.MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX + orgId;
+    }
+
+    private void evictMasterHierarchyCache(String orgId) {
+        String rootOrgId = findRootOrgId(orgId);
+        if (rootOrgId != null) {
+            publishAfterCommit(() -> redisCache.delete(masterHierarchyCacheKey(rootOrgId)));
+        }
+    }
+
+    private String findRootOrgId(String orgId) {
+        try {
+            return orgHierarchyRepository.findRootOrgId(orgId);
+        } catch (Exception e) {
+            log.warn("Could not resolve root org for master hierarchy cache eviction, orgId={}: {}", orgId, e.getMessage());
+            return null;
+        }
     }
 
     @Override

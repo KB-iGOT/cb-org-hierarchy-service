@@ -15,6 +15,7 @@ public class ReadChildrenResponse {
     private final String name;
     private final boolean idle;
     private final int childCount;
+    private final int totalChildCount;
     private final int level;
     private final String levelName;
     private final List<ChildOrgSummary> associations;
