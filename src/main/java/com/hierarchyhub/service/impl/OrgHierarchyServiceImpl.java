@@ -47,6 +47,7 @@ import com.hierarchyhub.service.OrgHierarchyLevelService;
 import com.hierarchyhub.service.OrgHierarchyService;
 import com.hierarchyhub.util.AppUtil;
 import com.hierarchyhub.util.AuthUtils;
+import org.igot.common.auth.UserDetails;
 import com.hierarchyhub.util.CassandraUtils;
 import com.hierarchyhub.util.ElasticsearchUtil;
 import com.hierarchyhub.util.RedisCache;
@@ -119,7 +120,9 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
     @Override
     @Transactional(OrgHierarchyTransactionConfig.ORG_HIERARCHY_TX_MANAGER)
     public ApiResponse linkOrgToHierarchy(ApiRequest<LinkOrgRequestBody> request, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        UserDetails userDetails = authUtils.validateUserAndFetchUserDetails(accessToken);
+        orgHierarchyValidator.checkUserRestriction(userDetails);
+        String userId = userDetails.getUserId();
 
         String parentOrgId = request.getRequest().getParentOrgId();
         List<String> childOrganisationIds = extractUniqueChildIdentifiers(request.getRequest().getAssociations());
@@ -286,7 +289,9 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
     @Override
     @Transactional(OrgHierarchyTransactionConfig.ORG_HIERARCHY_TX_MANAGER)
     public ApiResponse moveOrgInHierarchy(ApiRequest<MoveOrgRequestBody> request, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        UserDetails userDetails = authUtils.validateUserAndFetchUserDetails(accessToken);
+        orgHierarchyValidator.checkUserRestriction(userDetails);
+        String userId = userDetails.getUserId();
         String orgId = request.getRequest().getOrgId();
         String newParentId = request.getRequest().getNewParentOrgId();
         log.info("Starting moveOrgInHierarchy: orgId={}, newParentId={}", orgId, newParentId);
@@ -341,7 +346,9 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
     @Override
     @Transactional(OrgHierarchyTransactionConfig.ORG_HIERARCHY_TX_MANAGER)
     public ApiResponse unlinkOrgFromHierarchy(ApiRequest<UnlinkOrgRequestBody> request, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        UserDetails userDetails = authUtils.validateUserAndFetchUserDetails(accessToken);
+        orgHierarchyValidator.checkUserRestriction(userDetails);
+        String userId = userDetails.getUserId();
         String orgId = request.getRequest().getOrgId();
 
         // safe default: unlink just orgId (leaf-only) unless the caller explicitly opts into the whole subtree
@@ -471,15 +478,17 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
         authUtils.validateCallerAuthenticationAndFetchUserId(accessToken);
 
         boolean levelRequired = params.levelRequiredOrDefault();
-        if (params.hasNoDepthFilter()) {
+        Boolean isActiveRoot = orgHierarchyRepository.isActiveRootOrg(orgId);
+        orgHierarchyValidator.requireExisting(isActiveRoot != null, "Org " + orgId + " is not in the hierarchy");
+        boolean cacheable = params.hasNoDepthFilter() && isActiveRoot;
+
+        if (cacheable) {
             HierarchyResponse cached = redisCache.get(masterHierarchyCacheKey(orgId), new TypeReference<HierarchyResponse>() {
             });
             if (cached != null) {
                 return versionedResponse(Constants.API_HIERARCHY, levelRequired ? cached : withoutLevelBlueprint(cached));
             }
         }
-
-        orgHierarchyValidator.requireExisting(orgHierarchyRepository.findById(orgId).isPresent(), "Org " + orgId + " is not in the hierarchy");
 
         List<OrgHierarchyDto> rows = orgHierarchyRepository.findSubtree(orgId); // already bounded by org-hierarchy.max-depth
         Map<String, OrgHierarchyDto> byId = new LinkedHashMap<>();
@@ -502,7 +511,7 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
                 includeLevels ? orgHierarchyLevelService.maxLevelIn(tree) : null,
                 includeLevels ? Constants.MAX_ALLOWED_LEVEL : null);
 
-        if (params.hasNoDepthFilter()) {
+        if (cacheable) {
             redisCache.setWithTtl(masterHierarchyCacheKey(orgId), result, masterHierarchyCacheTtlHours, TimeUnit.HOURS);
         }
         return versionedResponse(Constants.API_HIERARCHY, levelRequired ? result : withoutLevelBlueprint(result));
@@ -537,7 +546,7 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
     public ApiResponse readOrgHierarchyInfo(ApiRequest<OrgHierarchyInfoRequest> request, String accessToken) {
 
         if (!StringUtils.isEmpty(accessToken)) {
-            authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+            authUtils.validateUserAndFetchUserId(accessToken);
         }
         OrgHierarchyInfoRequest body = request.getRequest();
         String parentOrgId = body.getParentOrgId();

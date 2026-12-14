@@ -24,6 +24,7 @@ import com.hierarchyhub.util.CassandraUtils;
 import com.hierarchyhub.util.RedisCache;
 import com.hierarchyhub.validation.OrgHierarchyValidator;
 import org.apache.commons.collections4.CollectionUtils;
+import org.igot.common.auth.UserDetails;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
@@ -81,7 +82,9 @@ public class OrgHierarchyLevelServiceImpl implements OrgHierarchyLevelService {
     @Override
     @Transactional(OrgHierarchyTransactionConfig.ORG_HIERARCHY_TX_MANAGER)
     public ApiResponse updateHierarchyLevels(String rootOrgId, ApiRequest<UpdateHierarchyLevelsRequestBody> request, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        UserDetails userDetails = authUtils.validateUserAndFetchUserDetails(accessToken);
+        orgHierarchyValidator.checkUserRestriction(userDetails);
+        String userId = userDetails.getUserId();
         requireActiveL0MinistryOrStateRoot(rootOrgId);
 
         List<HierarchyLevelItem> normalizedLevels = validateAndNormalizeLevels(request.getRequest().getLevels());

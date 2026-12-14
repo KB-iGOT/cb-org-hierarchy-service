@@ -30,6 +30,7 @@ import com.hierarchyhub.repository.OrgHierarchyRepository;
 import com.hierarchyhub.service.HierarchyEventPublisher;
 import com.hierarchyhub.service.OrgHierarchyLevelService;
 import com.hierarchyhub.util.AuthUtils;
+import org.igot.common.auth.UserDetails;
 import com.hierarchyhub.util.CassandraUtils;
 import com.hierarchyhub.util.ElasticsearchUtil;
 import com.hierarchyhub.util.RedisCache;
@@ -56,6 +57,7 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -80,6 +82,8 @@ public class OrgHierarchyServiceImplTest {
     @BeforeEach
     public void setUp() {
         when(authUtils.validateCallerAuthenticationAndFetchUserId(anyString())).thenReturn("user-1");
+        when(authUtils.validateUserAndFetchUserDetails(anyString()))
+                .thenReturn(userDetails("user-1", "own-org", "SPV_ADMIN"));
         when(orgHierarchyLevelService.levelMapFor(anyString())).thenReturn(Map.of(1, new HierarchyLevelRecord(1, "Department", "desc")));
         when(orgHierarchyLevelService.levelNameOf(any(), anyInt(), org.mockito.ArgumentMatchers.anyBoolean()))
                 .thenAnswer(invocation -> "Department");
@@ -89,7 +93,6 @@ public class OrgHierarchyServiceImplTest {
 
     @Test
     public void linkOrgToHierarchyWithNoAssociationsPublishesALinkEventForTheNewRootItself() {
-        when(authUtils.validateCallerAuthorizationAndFetchUserId("token")).thenReturn("user-1");
         when(cassandraUtils.fetchBatchOrganisationsFromTable(List.of("root-1")))
                 .thenReturn(Map.of("root-1", new OrganisationRecord("root-1", "Ministry One", true, "root-1", 16, "Ministry", null)));
         when(orgHierarchyRepository.findById("root-1")).thenReturn(Optional.empty());
@@ -112,11 +115,26 @@ public class OrgHierarchyServiceImplTest {
         assertEquals("user-1", event.getUserId());
     }
 
+    @Test
+    public void linkOrgToHierarchyRejectsAnOrgScopedUserWhoseOwnOrgIsNotAnActiveL0Root() {
+        when(authUtils.validateUserAndFetchUserDetails("token"))
+                .thenReturn(userDetails("user-1", "up-district-1", "STATE_ADMIN"));
+        doThrow(new ServiceException(ErrorCode.FORBIDDEN, "not a root"))
+                .when(orgHierarchyValidator).checkUserRestriction(any());
+        LinkOrgRequestBody body = new LinkOrgRequestBody();
+        body.setParentOrgId("root-1");
+        body.setAssociations(List.of());
+        ApiRequest<LinkOrgRequestBody> request = new ApiRequest<>();
+        request.setRequest(body);
+
+        assertThrows(ServiceException.class, () -> service.linkOrgToHierarchy(request, "token"));
+        verify(hierarchyEventPublisher, never()).publishAsync(any());
+    }
+
     // ------------------------------------------------------------------ moveOrgInHierarchy
 
     @Test
     public void moveOrgInHierarchyPublishesOneEventPerDescendantInsteadOfRelyingOnTheConsumerToWalkTheSubtree() {
-        when(authUtils.validateCallerAuthorizationAndFetchUserId("token")).thenReturn("user-1");
         OrganisationRecord orgRecord = new OrganisationRecord("org-x", "SIFPSA", true, "root-1", 18, "Directorate", "ministry");
         OrganisationRecord newParentRecord = new OrganisationRecord("new-parent", "DG Medical", true, "root-1", 18, "Directorate", "ministry");
         when(cassandraUtils.fetchBatchOrganisationsFromTable(List.of("org-x", "new-parent")))
@@ -318,6 +336,14 @@ public class OrgHierarchyServiceImplTest {
         assertEquals("", nestedBool.path("must_not").get(0).path("term").path("parentPathId.raw").asText());
     }
 
+    private static UserDetails userDetails(String userId, String orgId, String... roles) {
+        UserDetails userDetails = new UserDetails();
+        userDetails.setUserId(userId);
+        userDetails.setOrg(orgId);
+        userDetails.setUserRoles(List.of(roles));
+        return userDetails;
+    }
+
     private static ApiRequest<OrgHierarchySearchRequest> requestWith(OrgHierarchySearchFilter filters, String query, Integer page, Integer limit) {
         OrgHierarchySearchRequest body = new OrgHierarchySearchRequest();
         body.setFilters(filters);
@@ -363,11 +389,11 @@ public class OrgHierarchyServiceImplTest {
         // no accessToken sent - served anyway, validation skipped entirely
         ApiResponse noTokenResponse = service.readOrgHierarchyInfo(req, null);
         assertEquals(0, noTokenResponse.get("orgCount"));
-        verify(authUtils, never()).validateCallerAuthorizationAndFetchUserId(any());
+        verify(authUtils, never()).validateUserAndFetchUserId(any());
 
         // accessToken sent - still validated as usual, via the role-checked authorization method
         service.readOrgHierarchyInfo(req, "token");
-        verify(authUtils, times(1)).validateCallerAuthorizationAndFetchUserId("token");
+        verify(authUtils, times(1)).validateUserAndFetchUserId("token");
     }
 
     @Test
@@ -534,6 +560,7 @@ public class OrgHierarchyServiceImplTest {
 
     @Test
     public void readOrgHierarchyCacheHitWithLevelRequiredReturnsCachedResponseDirectlyNeverTouchingTheDatabase() {
+        when(orgHierarchyRepository.isActiveRootOrg("org-a")).thenReturn(true);
         OrgTreeNode cachedTree = new OrgTreeNode("org-a", "Org A", false, 0, 0, "L0", null);
         HierarchyResponse cached = new HierarchyResponse(cachedTree, 1, List.of(), 0, 10);
         when(redisCache.get(eq(Constants.MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX + "org-a"), any(TypeReference.class)))
@@ -548,6 +575,7 @@ public class OrgHierarchyServiceImplTest {
 
     @Test
     public void readOrgHierarchyCacheHitWithoutLevelRequiredStripsTheBlueprintFromTheCachedResponse() {
+        when(orgHierarchyRepository.isActiveRootOrg("org-a")).thenReturn(true);
         OrgTreeNode cachedTree = new OrgTreeNode("org-a", "Org A", false, 0, 0, "L0", null);
         HierarchyResponse cached = new HierarchyResponse(cachedTree, 1, List.of(), 0, 10);
         when(redisCache.get(eq(Constants.MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX + "org-a"), any(TypeReference.class)))
@@ -562,11 +590,42 @@ public class OrgHierarchyServiceImplTest {
     }
 
     @Test
+    public void readOrgHierarchyForANonRootOrgNeverConsultsOrWritesTheCacheEvenWithoutADepthFilter() {
+        when(orgHierarchyRepository.isActiveRootOrg("org-child")).thenReturn(false);
+        when(orgHierarchyRepository.findSubtree("org-child")).thenReturn(List.of(
+                new OrgHierarchyDto("org-child", "Org Child", "org-a", false, 0)));
+        when(orgHierarchyRepository.chainUp("org-child")).thenReturn(List.of("org-child", "org-a"));
+
+        ApiResponse response = service.readOrgHierarchy("org-child", completeHierarchyParams(null, true), "token");
+
+        assertEquals("org-child", response.get("id"));
+        verify(redisCache, never()).get(anyString(), any(TypeReference.class));
+        verify(redisCache, never()).setWithTtl(anyString(), any(), anyLong(), any());
+        verify(orgHierarchyRepository).findSubtree("org-child");
+    }
+
+    @Test
+    public void readOrgHierarchyForAnIdleUnlinkedOrgNeverConsultsOrWritesTheCacheEvenThoughParentIdIsAlsoNull() {
+        // an unlinked org has parentId == null too - same as a true L0 root - but idle=true means it's detached,
+        // not a real root; isActiveRootOrg (parent_id IS NULL AND NOT idle) reports that as false, not cacheable
+        when(orgHierarchyRepository.isActiveRootOrg("org-unlinked")).thenReturn(false);
+        when(orgHierarchyRepository.findSubtree("org-unlinked")).thenReturn(List.of(
+                new OrgHierarchyDto("org-unlinked", "Org Unlinked", null, true, 0)));
+        when(orgHierarchyRepository.chainUp("org-unlinked")).thenReturn(List.of("org-unlinked"));
+
+        ApiResponse response = service.readOrgHierarchy("org-unlinked", completeHierarchyParams(null, true), "token");
+
+        assertEquals("org-unlinked", response.get("id"));
+        verify(redisCache, never()).get(anyString(), any(TypeReference.class));
+        verify(redisCache, never()).setWithTtl(anyString(), any(), anyLong(), any());
+        verify(orgHierarchyRepository).findSubtree("org-unlinked");
+    }
+
+    @Test
     public void readOrgHierarchyCacheMissButCacheableComputesFromDbAndWritesTheCache() {
         when(redisCache.get(eq(Constants.MASTER_ORG_HIERARCHY_DATA_CACHE_KEY_PREFIX + "org-a"), any(TypeReference.class)))
                 .thenReturn(null);
-        when(orgHierarchyRepository.findById("org-a")).thenReturn(Optional.of(
-                new OrgHierarchyDto("org-a", "Org A", null, false, 0)));
+        when(orgHierarchyRepository.isActiveRootOrg("org-a")).thenReturn(true);
         when(orgHierarchyRepository.findSubtree("org-a")).thenReturn(List.of(
                 new OrgHierarchyDto("org-a", "Org A", null, false, 0)));
         when(orgHierarchyRepository.chainUp("org-a")).thenReturn(List.of("org-a"));
@@ -585,8 +644,7 @@ public class OrgHierarchyServiceImplTest {
 
     @Test
     public void readOrgHierarchyWithADepthFilterNeverConsultsTheCacheEitherWay() {
-        when(orgHierarchyRepository.findById("org-a")).thenReturn(Optional.of(
-                new OrgHierarchyDto("org-a", "Org A", null, false, 0)));
+        when(orgHierarchyRepository.isActiveRootOrg("org-a")).thenReturn(true);
         when(orgHierarchyRepository.findSubtree("org-a")).thenReturn(List.of(
                 new OrgHierarchyDto("org-a", "Org A", null, false, 0)));
         when(orgHierarchyRepository.chainUp("org-a")).thenReturn(List.of("org-a"));

@@ -6,12 +6,15 @@ import com.hierarchyhub.exception.ErrorCode;
 import com.hierarchyhub.exception.ServiceException;
 import com.hierarchyhub.model.OrgHierarchyDto;
 import com.hierarchyhub.model.OrganisationRecord;
+import com.hierarchyhub.repository.OrgHierarchyRepository;
 import com.hierarchyhub.util.AppUtil;
+import org.igot.common.auth.UserDetails;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -30,6 +33,18 @@ public class OrgHierarchyValidator {
 
     @Value("#{'${org-hierarchy.state-org-types}'.split(',')}")
     private List<Integer> stateOrgTypes;
+
+    @Value("#{'${org-hierarchy.access.no-org-restriction-roles}'.split(',')}")
+    private List<String> noOrgRestrictionRoles;
+
+    @Value("#{'${org-hierarchy.access.org-scoped-roles}'.split(',')}")
+    private List<String> orgScopedRoles;
+
+    private final OrgHierarchyRepository orgHierarchyRepository;
+
+    public OrgHierarchyValidator(OrgHierarchyRepository orgHierarchyRepository) {
+        this.orgHierarchyRepository = orgHierarchyRepository;
+    }
 
     /** An org cannot be linked or moved under itself. Used for both {@code /link} and {@code /move}. */
     public void validateDistinctEntities(String orgId, String parentId) {
@@ -95,6 +110,22 @@ public class OrgHierarchyValidator {
     /** True when {@code org}'s own organizationType marks it as a ministry/state hierarchy root. */
     public boolean isMinistryOrStateRoot(OrganisationRecord org) {
         return ministryOrgTypes.contains(org.organizationType()) || stateOrgTypes.contains(org.organizationType());
+    }
+
+    public void checkUserRestriction(UserDetails userDetails) {
+        List<String> userRoles = userDetails.getUserRoles();
+        if (!Collections.disjoint(userRoles, noOrgRestrictionRoles)) {
+            return;
+        }
+        if (Collections.disjoint(userRoles, orgScopedRoles)) {
+            throw new ServiceException(ErrorCode.FORBIDDEN,
+                    "User's roles " + userRoles + " are not permitted for his operation.");
+        }
+        String userOrgId = userDetails.getOrg();
+        if (!Boolean.TRUE.equals(orgHierarchyRepository.isActiveRootOrg(userOrgId))) {
+            throw new ServiceException(ErrorCode.FORBIDDEN,
+                    "User's own org " + userOrgId + " is not an active L0 root; this operation is restricted to root-level admins");
+        }
     }
 
     /** {@code exists} must be true, or {@code message} is the failure - e.g. "does {@code id} have a row in org_hierarchy". */

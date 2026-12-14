@@ -48,6 +48,10 @@ final class OrgHierarchySql {
     static final String HAS_CHILDREN =
             "SELECT EXISTS (SELECT 1 FROM " + TABLE_NAME + " WHERE parent_id = :id)";
 
+    /** No rows if {@code :id} doesn't exist; otherwise true if it's an active L0 root (no parent, not idle), false otherwise. */
+    static final String IS_ACTIVE_ROOT_ORG =
+            "SELECT parent_id IS NULL AND NOT idle FROM " + TABLE_NAME + " WHERE id = :id";
+
     /** The chain from {@code id} up to its root (itself first, the L0 last), bounded by {@code maxDepth} hops. */
     static final String CHAIN_UP =
             "WITH RECURSIVE chain(id, parent_id, depth) AS ( " +

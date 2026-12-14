@@ -3,6 +3,7 @@ package com.hierarchyhub.service.impl;
 import com.hierarchyhub.dto.Constants;
 import com.hierarchyhub.dto.HierarchyResponse;
 import com.hierarchyhub.dto.OrgTreeNode;
+import com.hierarchyhub.exception.ErrorCode;
 import com.hierarchyhub.exception.ServiceException;
 import com.hierarchyhub.model.ApiResponse;
 import com.hierarchyhub.model.HierarchyLevelRecord;
@@ -15,7 +16,9 @@ import com.hierarchyhub.service.OrgHierarchyLevelService;
 import com.hierarchyhub.service.OrgHierarchyService;
 import com.hierarchyhub.util.AuthUtils;
 import com.hierarchyhub.util.CloudStorageService;
+import org.igot.common.auth.UserDetails;
 import com.hierarchyhub.util.RedisCache;
+import com.hierarchyhub.validation.OrgHierarchyValidator;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -43,6 +46,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -59,15 +63,18 @@ public class BulkLinkFileServiceImplTest {
     private final OrgHierarchyService orgHierarchyService = mock(OrgHierarchyService.class);
     private final OrgHierarchyLevelService orgHierarchyLevelService = mock(OrgHierarchyLevelService.class);
     private final RedisCache redisCache = mock(RedisCache.class);
+    private final OrgHierarchyValidator orgHierarchyValidator = mock(OrgHierarchyValidator.class);
     private final BulkLinkFileServiceImpl service = new BulkLinkFileServiceImpl(authUtils, cloudStorageService,
-            bulkUploadCassandraRepository, kafkaProducer, orgHierarchyRepository, orgHierarchyService, orgHierarchyLevelService, redisCache);
+            bulkUploadCassandraRepository, kafkaProducer, orgHierarchyRepository, orgHierarchyService, orgHierarchyLevelService, redisCache,
+            orgHierarchyValidator);
 
     @BeforeEach
     public void setUp() {
         ReflectionTestUtils.setField(service, "maxRows", 5);
         ReflectionTestUtils.setField(service, "bulkUploadTopic", "bulk-link-topic");
         when(authUtils.validateCallerAuthenticationAndFetchUserId(anyString())).thenReturn("user-1");
-        when(authUtils.validateCallerAuthorizationAndFetchUserId(anyString())).thenReturn("user-1");
+        when(authUtils.validateUserAndFetchUserDetails(anyString()))
+                .thenReturn(userDetails("user-1", "own-org", "SPV_ADMIN"));
         when(cloudStorageService.newObjectKey(anyString())).thenAnswer(invocation -> "key_" + invocation.getArgument(0));
     }
 
@@ -165,7 +172,7 @@ public class BulkLinkFileServiceImplTest {
 
         ApiResponse response = service.initiate(file, "root-1", "token");
 
-        verify(authUtils).validateCallerAuthorizationAndFetchUserId("token");
+        verify(authUtils).validateUserAndFetchUserDetails("token");
         verify(cloudStorageService).upload(any(byte[].class), eq("key_sheet.xlsx"));
         // fileName stored/returned is the real object key (not the original name) - see insertInitiatedJob's javadoc;
         // filePath is whatever the (unstubbed, so null here) cloud upload call returns.
@@ -176,6 +183,27 @@ public class BulkLinkFileServiceImplTest {
         assertEquals("root-1", response.get("rootOrgId"));
         assertEquals(Constants.INITIATED, response.get("status"));
         assertTrue(response.get("jobId") != null);
+    }
+
+    @Test
+    public void initiateRejectsAnOrgScopedUserWhoseOwnOrgIsNotAnActiveL0Root() throws IOException {
+        when(authUtils.validateUserAndFetchUserDetails("token"))
+                .thenReturn(userDetails("user-1", "up-district-1", "STATE_ADMIN"));
+        doThrow(new ServiceException(ErrorCode.FORBIDDEN, "not a root"))
+                .when(orgHierarchyValidator).checkUserRestriction(any());
+        MockMultipartFile file = new MockMultipartFile("file", "sheet.xlsx", null, sheetWithRows(2));
+
+        assertThrows(ServiceException.class, () -> service.initiate(file, "root-1", "token"));
+        verify(cloudStorageService, never()).upload(any(), anyString());
+        verify(kafkaProducer, never()).pushWithKey(anyString(), any(), anyString());
+    }
+
+    private static UserDetails userDetails(String userId, String orgId, String... roles) {
+        UserDetails userDetails = new UserDetails();
+        userDetails.setUserId(userId);
+        userDetails.setOrg(orgId);
+        userDetails.setUserRoles(List.of(roles));
+        return userDetails;
     }
 
     private static byte[] sheetWithRows(int rowCount) throws IOException {

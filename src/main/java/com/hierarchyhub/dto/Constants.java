@@ -103,7 +103,7 @@ public class Constants {
 
     public static final String ERR_PARENT_NOT_FOUND_IN_TABLE = "Parent %s not found in organisation table";
     public static final String ERR_PARENT_IS_INACTIVE = "Parent %s is inactive";
-    public static final String ERR_PARENT_NOT_MINISTRY_OR_STATE = "Org %s is not a Ministry or State organisation ";
+    public static final String ERR_PARENT_NOT_MINISTRY_OR_STATE = "Parent organisation %s is not mapped in the hierarchy. Please add it under its correct parent";
 
     // POST /unlink
     public static final String ERR_ORGANISATION_HAS_CHILDREN = "Organisation %s has active child organisations in the "

@@ -21,6 +21,8 @@ import com.hierarchyhub.service.OrgHierarchyLevelService;
 import com.hierarchyhub.service.OrgHierarchyService;
 import com.hierarchyhub.util.AppUtil;
 import com.hierarchyhub.util.AuthUtils;
+import org.igot.common.auth.UserDetails;
+import com.hierarchyhub.validation.OrgHierarchyValidator;
 import com.hierarchyhub.util.ExcelUtils;
 import com.hierarchyhub.util.CloudStorageService;
 import com.hierarchyhub.util.RedisCache;
@@ -62,6 +64,7 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
     private final OrgHierarchyService orgHierarchyService;
     private final OrgHierarchyLevelService orgHierarchyLevelService;
     private final RedisCache redisCache;
+    private final OrgHierarchyValidator orgHierarchyValidator;
 
     @Value("${org-hierarchy.bulk.max-rows}")
     private int maxRows;
@@ -72,7 +75,8 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
     public BulkLinkFileServiceImpl(AuthUtils authUtils, CloudStorageService cloudStorageService,
                                     BulkUploadCassandraRepository bulkUploadCassandraRepository, KafkaProducer kafkaProducer,
                                     OrgHierarchyRepository orgHierarchyRepository, OrgHierarchyService orgHierarchyService,
-                                    OrgHierarchyLevelService orgHierarchyLevelService, RedisCache redisCache) {
+                                    OrgHierarchyLevelService orgHierarchyLevelService, RedisCache redisCache,
+                                    OrgHierarchyValidator orgHierarchyValidator) {
         this.authUtils = authUtils;
         this.cloudStorageService = cloudStorageService;
         this.bulkUploadCassandraRepository = bulkUploadCassandraRepository;
@@ -81,6 +85,7 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
         this.orgHierarchyService = orgHierarchyService;
         this.orgHierarchyLevelService = orgHierarchyLevelService;
         this.redisCache = redisCache;
+        this.orgHierarchyValidator = orgHierarchyValidator;
     }
 
     @Override
@@ -174,7 +179,9 @@ public class BulkLinkFileServiceImpl implements BulkLinkFileService {
 
     @Override
     public ApiResponse initiate(MultipartFile file, String rootOrgId, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        UserDetails userDetails = authUtils.validateUserAndFetchUserDetails(accessToken);
+        orgHierarchyValidator.checkUserRestriction(userDetails);
+        String userId = userDetails.getUserId();
         if (file == null || file.isEmpty()) {
             throw new ServiceException(ErrorCode.INVALID_REQUEST, "Upload the Excel file in the form field 'file'");
         }

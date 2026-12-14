@@ -16,6 +16,7 @@ import com.hierarchyhub.util.AuthUtils;
 import com.hierarchyhub.util.CassandraUtils;
 import com.hierarchyhub.util.RedisCache;
 import com.hierarchyhub.validation.OrgHierarchyValidator;
+import org.igot.common.auth.UserDetails;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -45,7 +46,7 @@ public class OrgHierarchyLevelServiceImplTest {
 
     private final OrgHierarchyLevelRepository orgHierarchyLevelRepository = mock(OrgHierarchyLevelRepository.class);
     private final OrgHierarchyRepository orgHierarchyRepository = mock(OrgHierarchyRepository.class);
-    private final OrgHierarchyValidator orgHierarchyValidator = new OrgHierarchyValidator();
+    private final OrgHierarchyValidator orgHierarchyValidator = new OrgHierarchyValidator(orgHierarchyRepository);
     private final CassandraUtils cassandraUtils = mock(CassandraUtils.class);
     private final AuthUtils authUtils = mock(AuthUtils.class);
     private final RedisCache redisCache = mock(RedisCache.class);
@@ -57,8 +58,11 @@ public class OrgHierarchyLevelServiceImplTest {
         ReflectionTestUtils.setField(service, "levelsCacheTtlHours", 24L);
         ReflectionTestUtils.setField(orgHierarchyValidator, "ministryOrgTypes", Collections.singletonList(16));
         ReflectionTestUtils.setField(orgHierarchyValidator, "stateOrgTypes", Collections.singletonList(2048));
+        ReflectionTestUtils.setField(orgHierarchyValidator, "orgScopedRoles", Arrays.asList("STATE_ADMIN", "MDO_LEADER"));
+        ReflectionTestUtils.setField(orgHierarchyValidator, "noOrgRestrictionRoles", Arrays.asList("SPV_ADMIN"));
         when(authUtils.validateCallerAuthenticationAndFetchUserId(anyString())).thenReturn("user-1");
-        when(authUtils.validateCallerAuthorizationAndFetchUserId(anyString())).thenReturn("user-1");
+        when(authUtils.validateUserAndFetchUserId(anyString())).thenReturn("user-1");
+        when(authUtils.validateUserAndFetchUserDetails(anyString())).thenReturn(userDetails("user-1", "own-org", "SPV_ADMIN"));
         when(orgHierarchyRepository.findById("root-1")).thenReturn(Optional.of(rootNode()));
         when(cassandraUtils.fetchBatchOrganisationsFromTable(any())).thenReturn(Map.of("root-1", ministryOrganisationRecord()));
     }
@@ -79,6 +83,25 @@ public class OrgHierarchyLevelServiceImplTest {
         service.ensureDefaultLevelsProvisioned("root-1", "user-1");
 
         verify(orgHierarchyLevelRepository).insertDefaultLevels("root-1", "user-1");
+    }
+
+    @Test
+    public void updateHierarchyLevelsRejectsARoleInNeitherOrgRestrictionList() {
+        when(authUtils.validateUserAndFetchUserDetails("token")).thenReturn(userDetails("user-1", "own-org", "MDO_ADMIN"));
+        ApiRequest<UpdateHierarchyLevelsRequestBody> request = requestWith(new HierarchyLevelItem(1, "Ministry", "desc"));
+
+        ServiceException ex = assertThrows(ServiceException.class, () -> service.updateHierarchyLevels("root-1", request, "token"));
+        assertEquals(com.hierarchyhub.exception.ErrorCode.FORBIDDEN, ex.errorCode());
+    }
+
+    @Test
+    public void updateHierarchyLevelsRejectsAnOrgScopedUserWhoseOwnOrgIsNotAnActiveL0Root() {
+        when(authUtils.validateUserAndFetchUserDetails("token")).thenReturn(userDetails("user-1", "state-org-1", "STATE_ADMIN"));
+        when(orgHierarchyRepository.isActiveRootOrg("state-org-1")).thenReturn(false);
+        ApiRequest<UpdateHierarchyLevelsRequestBody> request = requestWith(new HierarchyLevelItem(1, "Ministry", "desc"));
+
+        ServiceException ex = assertThrows(ServiceException.class, () -> service.updateHierarchyLevels("root-1", request, "token"));
+        assertEquals(com.hierarchyhub.exception.ErrorCode.FORBIDDEN, ex.errorCode());
     }
 
     @Test
@@ -263,6 +286,14 @@ public class OrgHierarchyLevelServiceImplTest {
         ApiRequest<UpdateHierarchyLevelsRequestBody> request = new ApiRequest<>();
         request.setRequest(body);
         return request;
+    }
+
+    private static UserDetails userDetails(String userId, String orgId, String... roles) {
+        UserDetails userDetails = new UserDetails();
+        userDetails.setUserId(userId);
+        userDetails.setOrg(orgId);
+        userDetails.setUserRoles(List.of(roles));
+        return userDetails;
     }
 
     private static OrgHierarchyDto rootNode() {

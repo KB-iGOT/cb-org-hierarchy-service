@@ -28,23 +28,23 @@ public class AuthUtilsTest {
         ReflectionTestUtils.setField(authUtils, "authorizedRoles", Arrays.asList("STATE_ADMIN", "SPV_ADMIN", "MDO_LEADER"));
     }
 
-    // ---- validateCallerAuthorizationAndFetchUserId (token + role) ----
+    // ---- validateUserAndFetchUserId (token + role) ----
 
     @Test
-    public void validateCallerAuthorizationAndFetchUserIdAcceptsAnAuthorizedRole() {
+    public void validateUserAndFetchUserIdAcceptsAnAuthorizedRole() {
         stubTokenAs("user-1", "MDO_LEADER");
 
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId("token");
+        String userId = authUtils.validateUserAndFetchUserId("token");
 
         assertEquals("user-1", userId);
     }
 
     @Test
-    public void validateCallerAuthorizationAndFetchUserIdRefusesAnInvalidToken() {
+    public void validateUserAndFetchUserIdRefusesAnInvalidToken() {
         when(accessTokenValidator.fetchUserDetailsFromToken(anyString(), any(ApiResponse.class))).thenReturn(null);
 
         try {
-            authUtils.validateCallerAuthorizationAndFetchUserId("token");
+            authUtils.validateUserAndFetchUserId("token");
             fail("Expected ServiceException");
         } catch (ServiceException e) {
             assertEquals(ErrorCode.UNAUTHORIZED, e.errorCode());
@@ -52,11 +52,40 @@ public class AuthUtilsTest {
     }
 
     @Test
-    public void validateCallerAuthorizationAndFetchUserIdRefusesAnUnauthorizedRole() {
+    public void validateUserAndFetchUserIdRefusesAnUnauthorizedRole() {
         stubTokenAs("user-1", "PUBLIC");
 
         try {
-            authUtils.validateCallerAuthorizationAndFetchUserId("token");
+            authUtils.validateUserAndFetchUserId("token");
+            fail("Expected ServiceException");
+        } catch (ServiceException e) {
+            assertEquals(ErrorCode.FORBIDDEN, e.errorCode());
+        }
+    }
+
+    // ---- validateUserAndFetchUserDetails (same checks, plus the user's own org id) ----
+
+    @Test
+    public void validateUserAndFetchUserDetailsReturnsUserIdOrgAndRoles() {
+        UserDetails stubbedDetails = new UserDetails();
+        stubbedDetails.setUserId("user-1");
+        stubbedDetails.setUserRoles(Arrays.asList("STATE_ADMIN"));
+        stubbedDetails.setOrg("up-state");
+        when(accessTokenValidator.fetchUserDetailsFromToken(anyString(), any(ApiResponse.class))).thenReturn(stubbedDetails);
+
+        UserDetails userDetails = authUtils.validateUserAndFetchUserDetails("token");
+
+        assertEquals("user-1", userDetails.getUserId());
+        assertEquals("up-state", userDetails.getOrg());
+        assertEquals(Arrays.asList("STATE_ADMIN"), userDetails.getUserRoles());
+    }
+
+    @Test
+    public void validateUserAndFetchUserDetailsRefusesAnUnauthorizedRole() {
+        stubTokenAs("user-1", "PUBLIC");
+
+        try {
+            authUtils.validateUserAndFetchUserDetails("token");
             fail("Expected ServiceException");
         } catch (ServiceException e) {
             assertEquals(ErrorCode.FORBIDDEN, e.errorCode());

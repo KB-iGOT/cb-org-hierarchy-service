@@ -72,14 +72,14 @@ public class OrgUpdateServiceImpl implements OrgUpdateService {
 
     @Override
     public ApiResponse repairOrgParentPath(String orgId, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        String userId = authUtils.validateUserAndFetchUserId(accessToken);
         SyncParentPathResponse result = resyncParentPath(orgId, userId);
         return AppUtil.versionedResponse(Constants.API_ADMIN_PARENT_PATH, result);
     }
 
     @Override
     public ApiResponse syncSubtreeParentPaths(String rootOrgId, ApiRequest<SyncParentPathRequestBody> request, String accessToken) {
-        String userId = authUtils.validateCallerAuthorizationAndFetchUserId(accessToken);
+        String userId = authUtils.validateUserAndFetchUserId(accessToken);
         SyncParentPathRequestBody syncRequest = resolveSyncRequestBody(request);
         SyncParentPathResponse result = computeAndSyncParentPaths(rootOrgId, syncRequest, userId);
         return AppUtil.versionedResponse(Constants.API_ADMIN_PARENT_PATH_SYNC, result);
