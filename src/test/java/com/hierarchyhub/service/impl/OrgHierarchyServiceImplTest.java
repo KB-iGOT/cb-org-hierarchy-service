@@ -176,6 +176,55 @@ public class OrgHierarchyServiceImplTest {
         assertEquals(Constants.EVENT_TYPE_MOVE, descendantEventB.getEventType());
     }
 
+    @Test
+    public void moveOrgInHierarchyChecksTheNewParentLevelPlusTheMovedOrgsOwnSubtreeDepthAgainstTheL10Ceiling() {
+        OrganisationRecord orgRecord = new OrganisationRecord("org-x", "SIFPSA", true, "root-1", 18, "Directorate", "ministry");
+        OrganisationRecord newParentRecord = new OrganisationRecord("new-parent", "DG Medical", true, "root-1", 18, "Directorate", "ministry");
+        when(cassandraUtils.fetchBatchOrganisationsFromTable(List.of("org-x", "new-parent")))
+                .thenReturn(Map.of("org-x", orgRecord, "new-parent", newParentRecord));
+        when(orgHierarchyRepository.findById("org-x"))
+                .thenReturn(Optional.of(new OrgHierarchyDto("org-x", "SIFPSA", "old-parent", false, 2)));
+        when(orgHierarchyRepository.findById("new-parent"))
+                .thenReturn(Optional.of(new OrgHierarchyDto("new-parent", "DG Medical", "root-1", false, 1)));
+        // new-parent is at L2 (chain: new-parent, dept, root-1 -> size 3 -> level 2) - org-x would land at L3
+        when(orgHierarchyRepository.chainUp("new-parent")).thenReturn(List.of("new-parent", "dept", "root-1"));
+        when(orgHierarchyRepository.maxDescendantDepth("org-x")).thenReturn(4);
+        when(orgHierarchyRepository.findDescendantSubtreeOrgIds("org-x")).thenReturn(List.of("org-x"));
+        when(orgHierarchyValidator.hasParent(any())).thenReturn(true);
+
+        MoveOrgRequestBody body = new MoveOrgRequestBody("org-x", "new-parent");
+        ApiRequest<MoveOrgRequestBody> request = new ApiRequest<>();
+        request.setRequest(body);
+
+        service.moveOrgInHierarchy(request, "token");
+
+        verify(orgHierarchyValidator).requireMoveWithinMaxLevel("org-x", 3, 4);
+    }
+
+    @Test
+    public void moveOrgInHierarchyAbortsWhenTheLevelCeilingCheckRejectsIt() {
+        OrganisationRecord orgRecord = new OrganisationRecord("org-x", "SIFPSA", true, "root-1", 18, "Directorate", "ministry");
+        OrganisationRecord newParentRecord = new OrganisationRecord("new-parent", "DG Medical", true, "root-1", 18, "Directorate", "ministry");
+        when(cassandraUtils.fetchBatchOrganisationsFromTable(List.of("org-x", "new-parent")))
+                .thenReturn(Map.of("org-x", orgRecord, "new-parent", newParentRecord));
+        when(orgHierarchyRepository.findById("org-x"))
+                .thenReturn(Optional.of(new OrgHierarchyDto("org-x", "SIFPSA", "old-parent", false, 2)));
+        when(orgHierarchyRepository.findById("new-parent"))
+                .thenReturn(Optional.of(new OrgHierarchyDto("new-parent", "DG Medical", "root-1", false, 1)));
+        when(orgHierarchyRepository.chainUp("new-parent")).thenReturn(List.of("new-parent", "root-1"));
+        when(orgHierarchyValidator.hasParent(any())).thenReturn(true);
+        doThrow(new ServiceException(ErrorCode.INVALID_REQUEST, "would exceed L10"))
+                .when(orgHierarchyValidator).requireMoveWithinMaxLevel(anyString(), anyInt(), any());
+
+        MoveOrgRequestBody body = new MoveOrgRequestBody("org-x", "new-parent");
+        ApiRequest<MoveOrgRequestBody> request = new ApiRequest<>();
+        request.setRequest(body);
+
+        assertThrows(ServiceException.class, () -> service.moveOrgInHierarchy(request, "token"));
+
+        verify(orgHierarchyRepository, never()).setParent(anyString(), anyString(), anyString());
+    }
+
     // ------------------------------------------------------------------ searchOrgHierarchy
 
     @Test
@@ -667,6 +716,34 @@ public class OrgHierarchyServiceImplTest {
         service.linkChildrenUnderParentBatch("root-1", List.of(), "user-1");
 
         verify(redisCache, never()).delete(anyString());
+    }
+
+    @Test
+    public void linkChildrenUnderParentBatchChecksTheParentsLevelAgainstTheL10CeilingBeforePersisting() {
+        when(cassandraUtils.fetchBatchOrganisationsFromTable(any())).thenReturn(Map.of());
+        when(orgHierarchyRepository.findById("root-1")).thenReturn(Optional.of(
+                new OrgHierarchyDto("root-1", "Root", null, false, 0)));
+        // root-1 is a dept 9 levels deep (chain size 10 -> level 9) - a new child would land at L10, still allowed
+        when(orgHierarchyRepository.chainUp("root-1")).thenReturn(
+                List.of("root-1", "l8", "l7", "l6", "l5", "l4", "l3", "l2", "l1", "ministry"));
+
+        service.linkChildrenUnderParentBatch("root-1", List.of("child-1"), "user-1");
+
+        verify(orgHierarchyValidator).requireChildLevelWithinMax("root-1", 9);
+    }
+
+    @Test
+    public void linkChildrenUnderParentBatchAbortsWhenTheLevelCeilingCheckRejectsIt() {
+        when(cassandraUtils.fetchBatchOrganisationsFromTable(any())).thenReturn(Map.of());
+        when(orgHierarchyRepository.findById("root-1")).thenReturn(Optional.of(
+                new OrgHierarchyDto("root-1", "Root", null, false, 0)));
+        when(orgHierarchyRepository.chainUp("root-1")).thenReturn(List.of("root-1"));
+        doThrow(new ServiceException(ErrorCode.INVALID_REQUEST, "would exceed L10"))
+                .when(orgHierarchyValidator).requireChildLevelWithinMax(anyString(), anyInt());
+
+        assertThrows(ServiceException.class, () -> service.linkChildrenUnderParentBatch("root-1", List.of("child-1"), "user-1"));
+
+        verify(orgHierarchyRepository, never()).batchInsertMapped(any(), any(), anyString(), anyString());
     }
 
     @Test

@@ -309,6 +309,50 @@ public class OrgHierarchyValidatorTest {
         }
     }
 
+    // ---- requireChildLevelWithinMax / requireMoveWithinMaxLevel (L10 hierarchy depth ceiling) ----
+
+    @Test
+    public void requireChildLevelWithinMaxAcceptsAParentWellWithinTheCeiling() {
+        validator.requireChildLevelWithinMax("parent-1", 4);
+    }
+
+    @Test
+    public void requireChildLevelWithinMaxAcceptsAParentExactlyOneBelowTheCeiling() {
+        validator.requireChildLevelWithinMax("parent-1", 9); // child lands at L10 - still allowed
+    }
+
+    @Test
+    public void requireChildLevelWithinMaxRefusesAParentAlreadyAtTheCeiling() {
+        ServiceException ex = org.junit.jupiter.api.Assertions.assertThrows(ServiceException.class,
+                () -> validator.requireChildLevelWithinMax("parent-1", 10)); // child would land at L11
+        assertEquals(ErrorCode.INVALID_REQUEST, ex.errorCode());
+    }
+
+    @Test
+    public void requireMoveWithinMaxLevelAcceptsALeafMoveWellWithinTheCeiling() {
+        validator.requireMoveWithinMaxLevel("org-1", 5, null);
+    }
+
+    @Test
+    public void requireMoveWithinMaxLevelRefusesWhenTheMovedOrgItselfWouldExceedTheCeiling() {
+        ServiceException ex = org.junit.jupiter.api.Assertions.assertThrows(ServiceException.class,
+                () -> validator.requireMoveWithinMaxLevel("org-1", 11, null));
+        assertEquals(ErrorCode.INVALID_REQUEST, ex.errorCode());
+    }
+
+    @Test
+    public void requireMoveWithinMaxLevelRefusesWhenTheMovedSubtreeWouldExceedTheCeilingEvenIfTheOrgItselfFits() {
+        // org-1 lands at L9 (fits), but it still has a 4-level-deep subtree beneath it -> deepest descendant at L13
+        ServiceException ex = org.junit.jupiter.api.Assertions.assertThrows(ServiceException.class,
+                () -> validator.requireMoveWithinMaxLevel("org-1", 9, 4));
+        assertEquals(ErrorCode.INVALID_REQUEST, ex.errorCode());
+    }
+
+    @Test
+    public void requireMoveWithinMaxLevelAcceptsASubtreeThatJustFitsAtTheCeiling() {
+        validator.requireMoveWithinMaxLevel("org-1", 6, 4); // deepest descendant lands exactly at L10
+    }
+
     // ---- validateCyclePrevention ----
 
     @Test

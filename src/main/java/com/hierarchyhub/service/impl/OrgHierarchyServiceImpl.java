@@ -158,6 +158,8 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
         orgHierarchyRepository.lockRows(rowsToLock);
 
         OrganisationRecord parentOrganisationRecord = validateParentAndCreateHierarchyIfNeeded(parentOrgId, userId);
+        int parentLevel = Math.max(Constants.ROOT_LEVEL_ZERO, orgHierarchyRepository.chainUp(parentOrgId).size() - 1);
+        orgHierarchyValidator.requireChildLevelWithinMax(parentOrgId, parentLevel);
 
         Map<String, OrganisationRecord> childOrganisationRecords = cassandraUtils.fetchBatchOrganisationsFromTable(childOrganisationIds);
         Map<String, OrgHierarchyDto> existingHierarchyNodes = orgHierarchyRepository.findExisting(childOrganisationIds);
@@ -318,7 +320,10 @@ public class OrgHierarchyServiceImpl implements OrgHierarchyService {
                     Constants.MSG_ALREADY_LINKED_UNDER_PARENT); // idempotent no-op, genuinely distinct from a move
             return versionedResponse(Constants.API_MOVE, noOp);
         }
-        orgHierarchyValidator.validateCyclePrevention(orgId, newParentId, orgHierarchyRepository.chainUp(newParentId));
+        List<String> newParentAncestorChain = orgHierarchyRepository.chainUp(newParentId);
+        orgHierarchyValidator.validateCyclePrevention(orgId, newParentId, newParentAncestorChain);
+        int newParentLevel = Math.max(Constants.ROOT_LEVEL_ZERO, newParentAncestorChain.size() - 1);
+        orgHierarchyValidator.requireMoveWithinMaxLevel(orgId, newParentLevel + 1, orgHierarchyRepository.maxDescendantDepth(orgId));
 
         String oldParentId = lockedOrgHierarchyDto.parentId();
         orgHierarchyRepository.setParent(orgId, newParentId, userId);

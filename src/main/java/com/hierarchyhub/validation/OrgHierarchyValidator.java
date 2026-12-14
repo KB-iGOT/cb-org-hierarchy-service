@@ -151,6 +151,24 @@ public class OrgHierarchyValidator {
         }
     }
 
+    public void requireChildLevelWithinMax(String parentId, int parentLevel) {
+        int childLevel = parentLevel + 1;
+        if (childLevel > Constants.MAX_ALLOWED_LEVEL) {
+            throw new ServiceException(ErrorCode.INVALID_REQUEST,
+                    "Cannot add child under " + parentId + ". Maximum allowed hierarchy level is L"
+                            + Constants.MAX_ALLOWED_LEVEL);
+        }
+    }
+
+    public void requireMoveWithinMaxLevel(String orgId, int newOrgLevel, Integer movedSubtreeDepth) {
+        int deepestLevel = newOrgLevel + (movedSubtreeDepth == null ? 0 : movedSubtreeDepth);
+        if (deepestLevel > Constants.MAX_ALLOWED_LEVEL) {
+            throw new ServiceException(ErrorCode.INVALID_REQUEST,
+                    "Cannot move " + orgId + ". Its hierarchy would exceed the maximum allowed level L"
+                            + Constants.MAX_ALLOWED_LEVEL);
+        }
+    }
+
     /** {@code orgId} cannot be placed under a parent whose ancestor chain ({@code newParentAncestorChain}) already contains it. */
     public void validateCyclePrevention(String orgId, String newParentId, Collection<String> newParentAncestorChain) {
         if (newParentAncestorChain.contains(orgId)) {
